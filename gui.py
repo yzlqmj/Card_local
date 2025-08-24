@@ -1,0 +1,271 @@
+# -*- coding: utf-8 -*-
+
+"""
+角色卡本地化工具
+gui.py - 使用 PySide6 构建的图形用户界面
+"""
+
+import sys
+import threading
+from pathlib import Path
+from PIL import Image
+
+from PySide6.QtCore import Qt, Signal, QObject
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QPushButton, QLineEdit, QLabel, QTextEdit, QFileDialog, QMessageBox,
+    QProgressBar, QSplitter
+)
+
+from card_utils import read_card_data, write_card_data
+from localizer import Localizer
+from config import load_settings as config_load, save_settings as config_save, DEFAULT_FORCE_PROXY_DOMAINS
+
+class WorkerSignals(QObject):
+    progress = Signal(str, str)
+    finished = Signal(bool, str)
+
+class ApplicationWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("角色卡资源本地化工具 v2.3")
+        self.setGeometry(100, 100, 900, 700)
+
+        self.card_image = None
+        self.card_data = None
+        self.input_filepath = None
+        
+
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+        main_layout = QVBoxLayout(central_widget)
+
+        # ---顶部区域---
+        top_panel = QWidget()
+        top_layout = QVBoxLayout(top_panel)
+        
+        path_layout = QHBoxLayout()
+        self.base_path_label = QLabel("SillyTavern 的 public 目录:")
+        self.base_path_input = QLineEdit()
+        self.base_path_button = QPushButton("浏览...")
+        self.base_path_button.clicked.connect(self.select_base_path)
+        path_layout.addWidget(self.base_path_label)
+        path_layout.addWidget(self.base_path_input)
+        path_layout.addWidget(self.base_path_button)
+        top_layout.addLayout(path_layout)
+
+        file_layout = QHBoxLayout()
+        self.load_button = QPushButton("加载角色卡 (.png)")
+        self.load_button.clicked.connect(self.load_card)
+        self.filepath_label = QLabel("尚未加载文件")
+        self.filepath_label.setStyleSheet("border: 1px solid #ccc; padding: 4px;")
+        file_layout.addWidget(self.load_button)
+        file_layout.addWidget(self.filepath_label, 1)
+        top_layout.addLayout(file_layout)
+
+        proxy_layout = QHBoxLayout()
+        self.proxy_label = QLabel("代理地址 (可选):")
+        self.proxy_input = QLineEdit()
+        self.proxy_input.setPlaceholderText("例如: http://127.0.0.1:1233 或 socks5://127.0.0.1:1080")
+        proxy_layout.addWidget(self.proxy_label)
+        proxy_layout.addWidget(self.proxy_input)
+        top_layout.addLayout(proxy_layout)
+
+        # --- 中间可分割区域 ---
+        splitter = QSplitter(Qt.Horizontal)
+
+        # --- 日志区域 ---
+        log_panel = QWidget()
+        log_layout = QVBoxLayout(log_panel)
+        log_label = QLabel("日志:")
+        self.log_output = QTextEdit()
+        self.log_output.setReadOnly(True)
+        log_layout.addWidget(log_label)
+        log_layout.addWidget(self.log_output)
+        
+        # --- 强制代理列表区域 ---
+        proxy_list_panel = QWidget()
+        proxy_list_layout = QVBoxLayout(proxy_list_panel)
+        proxy_list_label = QLabel("强制代理域名列表 (每行一个):")
+        self.force_proxy_input = QTextEdit()
+        proxy_list_layout.addWidget(proxy_list_label)
+        proxy_list_layout.addWidget(self.force_proxy_input)
+
+        splitter.addWidget(log_panel)
+        splitter.addWidget(proxy_list_panel)
+        splitter.setSizes([600, 300]) # 初始大小比例
+
+        # --- 底部区域 ---
+        bottom_panel = QWidget()
+        bottom_layout = QVBoxLayout(bottom_panel)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setTextVisible(False)
+        self.run_button = QPushButton("开始本地化")
+        self.run_button.setEnabled(False)
+        self.run_button.clicked.connect(self.run_localization)
+        bottom_layout.addWidget(self.progress_bar)
+        bottom_layout.addWidget(self.run_button)
+
+        main_layout.addWidget(top_panel)
+        main_layout.addWidget(splitter, 1)
+        main_layout.addWidget(bottom_panel)
+        
+        self.load_settings()
+
+    def load_settings(self):
+        settings = config_load()
+        self.base_path_input.setText(settings.get("base_path", ""))
+        self.proxy_input.setText(settings.get("proxy", ""))
+        self.force_proxy_input.setText("\n".join(settings.get("force_proxy_list", [])))
+        
+        if self.base_path_input.text():
+            self.log(f"已加载保存的资源根目录: {self.base_path_input.text()}")
+
+    def save_settings(self):
+        force_proxy_list = [line.strip() for line in self.force_proxy_input.toPlainText().splitlines() if line.strip()]
+        settings = {
+            "base_path": self.base_path_input.text(),
+            "proxy": self.proxy_input.text(),
+            "force_proxy_list": force_proxy_list
+        }
+        config_save(settings)
+        self.log("设置已保存到 config.json。")
+
+    def closeEvent(self, event):
+        self.save_settings()
+        event.accept()
+
+    def select_base_path(self):
+        directory = QFileDialog.getExistingDirectory(self, "请选择 SillyTavern 的 public 目录")
+        if directory:
+            self.base_path_input.setText(str(Path(directory)))
+            self.log(f"资源根目录已设置为: {self.base_path_input.text()}")
+
+    def load_card(self):
+        filepath, _ = QFileDialog.getOpenFileName(self, "选择角色卡", "", "PNG 文件 (*.png)")
+        if not filepath: return
+
+        self.input_filepath = Path(filepath)
+        self.filepath_label.setText(str(self.input_filepath))
+        self.log(f"正在加载角色卡: {self.input_filepath.name}")
+
+        card_data, card_image = read_card_data(self.input_filepath)
+
+        if card_data and card_image:
+            self.card_data = card_data
+            self.card_image = card_image
+            self.log("角色卡数据加载成功。")
+            self.run_button.setEnabled(True)
+        else:
+            self.card_data = None
+            self.card_image = None
+            self.run_button.setEnabled(False)
+            QMessageBox.critical(self, "错误", "无法从此PNG文件中读取角色卡数据。\n请检查日志区域获取详细的调试信息。")
+            self.log("加载角色卡数据失败。正在输出原始元数据以供调试...", "error")
+            self.debug_png_metadata(self.input_filepath)
+
+    def debug_png_metadata(self, filepath):
+        try:
+            with Image.open(filepath) as img:
+                if img.format != 'PNG':
+                    self.log(f"错误: '{filepath}' 不是一个PNG文件。", "error")
+                    return
+
+                self.log(f"--- 开始分析文件: {filepath} ---", "info")
+                
+                metadata = {}
+                if hasattr(img, 'info') and img.info: metadata.update(img.info)
+                if hasattr(img, 'text') and img.text:
+                    for k, v in img.text.items():
+                        if k not in metadata: metadata[k] = v
+
+                if not metadata:
+                    self.log("文件中未找到任何 'info' 或 'text' 元数据。", "info")
+                    return
+
+                self.log("\n发现以下元数据内容:", "info")
+                for key, value in metadata.items():
+                    self.log(f"  - 键 (Key): '{key}'", "info")
+                    self.log(f"    值 (Value Preview): '{str(value)[:200]}...'", "info")
+                
+                self.log("\n--- 分析完成 ---", "info")
+        except Exception as e:
+            self.log(f"处理文件时发生未知错误: {e}", "error")
+
+    def run_localization(self):
+        if not self.card_data or not self.input_filepath:
+            QMessageBox.critical(self, "错误", "没有加载任何角色卡。")
+            return
+
+        base_path = self.base_path_input.text().strip()
+        if not base_path or not Path(base_path).is_dir():
+            QMessageBox.warning(self, "警告", "请先设置有效SillyTavern资源根目录 (public/)。")
+            return
+
+        char_name = self.card_data.get('name', self.input_filepath.stem)
+        safe_char_name = "".join(c for c in char_name if c.isalnum() or c in " _-").rstrip()
+        # 修正：确保输出目录在 public/niko 子目录下
+        output_dir = Path(base_path) / "niko" / safe_char_name
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        self.set_ui_enabled(False)
+        self.progress_bar.setValue(0)
+
+        proxy = self.proxy_input.text().strip() or None
+        force_proxy_list = [line.strip() for line in self.force_proxy_input.toPlainText().splitlines() if line.strip()]
+
+        self.worker = threading.Thread(
+            target=self.localization_thread,
+            args=(self.card_data.copy(), output_dir, proxy, force_proxy_list)
+        )
+        self.worker.start()
+
+    def localization_thread(self, card_data, output_dir, proxy, force_proxy_list):
+        signals = WorkerSignals()
+        signals.progress.connect(self.update_log)
+        signals.finished.connect(self.on_localization_finished)
+
+        try:
+            signals.progress.emit("开始本地化处理...", "info")
+            localizer = Localizer(card_data, output_dir, proxy, force_proxy_list)
+            updated_card_data = localizer.localize_with_progress(signals.progress)
+            output_card_path = output_dir / self.input_filepath.name
+            success = write_card_data(self.card_image, updated_card_data, output_card_path)
+
+            if success:
+                signals.finished.emit(True, str(output_card_path))
+            else:
+                signals.finished.emit(False, "写入新的角色卡文件失败。")
+        except Exception as e:
+            signals.finished.emit(False, f"发生未预料的错误: {e}")
+
+    def update_log(self, message, level):
+        color_map = {"info": "black", "success": "green", "skipped": "gray", "error": "red", "failure": "red"}
+        color = color_map.get(level, "black")
+        self.log_output.append(f'<font color="{color}">{message}</font>')
+        
+        current_val = self.progress_bar.value()
+        if current_val < 95: self.progress_bar.setValue(current_val + 1)
+
+    def on_localization_finished(self, success, message):
+        self.progress_bar.setValue(100)
+        if success:
+            self.log(f"本地化成功！新卡保存至: {message}", "success")
+            QMessageBox.information(self, "成功", f"本地化处理完成！\n新的角色卡已保存至:\n{message}")
+        else:
+            self.log(f"本地化失败: {message}", "error")
+            QMessageBox.critical(self, "失败", f"本地化处理失败:\n{message}")
+        self.set_ui_enabled(True)
+
+    def set_ui_enabled(self, enabled):
+        for widget in [self.load_button, self.run_button, self.base_path_button, self.base_path_input, self.proxy_input, self.force_proxy_input]:
+            widget.setEnabled(enabled)
+
+    def log(self, message, level="info"):
+        self.update_log(message, level)
+
+def main():
+    app = QApplication(sys.argv)
+    window = ApplicationWindow()
+    window.show()
+    sys.exit(app.exec())

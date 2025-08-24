@@ -1,0 +1,11 @@
+{
+    "base_path": "D:\\Software\\AI\\SillyTavern\\SillyTavern\\public",
+    "proxy": "socks5://127.0.0.1:1233",
+    "force_proxy_list": [
+        "gitgud.io",
+        "raw.githubusercontent.com",
+        "github.com",
+        "fonts.googleapis.com",
+        "files.catbox.moe"
+    ]
+}
