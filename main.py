@@ -9,6 +9,7 @@ import sys
 from PySide6.QtWidgets import QApplication
 from gui import ApplicationWindow
 
+
 def main():
     """
     主函数，用于创建和运行PySide6应用程序。
@@ -22,5 +23,6 @@ def main():
     # 进入应用程序的主事件循环
     sys.exit(app.exec())
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()

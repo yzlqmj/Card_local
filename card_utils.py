@@ -9,6 +9,7 @@ import json
 import base64
 from PIL import Image, PngImagePlugin
 
+
 def read_card_data(filepath):
     """
     从PNG文件中读取角色卡数据。
@@ -23,21 +24,21 @@ def read_card_data(filepath):
     """
     try:
         with Image.open(filepath) as img:
-            if img.format != 'PNG':
+            if img.format != "PNG":
                 return None, None
 
             # Pillow可能会将文本块存储在 info 或 text 属性中
             # 我们将它们合并到一个字典中进行检查，以 info 的优先级更高
             metadata = {}
-            if hasattr(img, 'info') and img.info:
+            if hasattr(img, "info") and img.info:
                 metadata.update(img.info)
-            if hasattr(img, 'text') and img.text:
+            if hasattr(img, "text") and img.text:
                 # .text 的键通常是小写的，我们将其与 .info 合并
                 # 如果有同名键，.info 的值将被保留
                 for k, v in img.text.items():
                     if k not in metadata:
                         metadata[k] = v
-            
+
             if not metadata:
                 return None, None
 
@@ -45,23 +46,24 @@ def read_card_data(filepath):
             info_lower = {k.lower(): v for k, v in metadata.items()}
 
             # V3版本的角色卡数据 (ccv3) 优先
-            key_to_check = 'ccv3'
+            key_to_check = "ccv3"
             if key_to_check in info_lower:
                 raw_data = info_lower[key_to_check]
-                decoded_data = base64.b64decode(raw_data).decode('utf-8')
+                decoded_data = base64.b64decode(raw_data).decode("utf-8")
                 return json.loads(decoded_data), img.copy()
 
             # 回退到V2版本的角色卡数据 (chara)
-            key_to_check = 'chara'
+            key_to_check = "chara"
             if key_to_check in info_lower:
                 raw_data = info_lower[key_to_check]
-                decoded_data = base64.b64decode(raw_data).decode('utf-8')
+                decoded_data = base64.b64decode(raw_data).decode("utf-8")
                 return json.loads(decoded_data), img.copy()
 
             return None, None
     except Exception as e:
         print(f"从 {filepath} 读取角色卡数据时出错: {e}")
         return None, None
+
 
 def write_card_data(image, card_data, output_path):
     """
@@ -74,22 +76,24 @@ def write_card_data(image, card_data, output_path):
     """
     try:
         png_info = PngImagePlugin.PngInfo()
-        
+
         v2_card_data = card_data.copy()
-        if 'spec' in v2_card_data: del v2_card_data['spec']
-        if 'spec_version' in v2_card_data: del v2_card_data['spec_version']
+        if "spec" in v2_card_data:
+            del v2_card_data["spec"]
+        if "spec_version" in v2_card_data:
+            del v2_card_data["spec_version"]
         v2_data_str = json.dumps(v2_card_data, ensure_ascii=False)
-        v2_base64 = base64.b64encode(v2_data_str.encode('utf-8')).decode('utf-8')
-        png_info.add_text('chara', v2_base64)
+        v2_base64 = base64.b64encode(v2_data_str.encode("utf-8")).decode("utf-8")
+        png_info.add_text("chara", v2_base64)
 
         v3_card_data = card_data.copy()
-        v3_card_data['spec'] = 'chara_card_v3'
-        v3_card_data['spec_version'] = '3.0'
+        v3_card_data["spec"] = "chara_card_v3"
+        v3_card_data["spec_version"] = "3.0"
         v3_data_str = json.dumps(v3_card_data, ensure_ascii=False)
-        v3_base64 = base64.b64encode(v3_data_str.encode('utf-8')).decode('utf-8')
-        png_info.add_text('ccv3', v3_base64)
+        v3_base64 = base64.b64encode(v3_data_str.encode("utf-8")).decode("utf-8")
+        png_info.add_text("ccv3", v3_base64)
 
-        image.save(output_path, 'PNG', pnginfo=png_info)
+        image.save(output_path, "PNG", pnginfo=png_info)
         return True
     except Exception as e:
         print(f"向 {output_path} 写入角色卡数据时出错: {e}")
