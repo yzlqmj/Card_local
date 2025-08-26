@@ -14,11 +14,21 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-try:
-    import socks
-    import socket
+import importlib.util
 
-    SOCKS_SUPPORTED = True
+try:
+    # 检查 socks 模块是否可用
+    if importlib.util.find_spec("socks") and importlib.util.find_spec("socket"):
+        import socks
+        import socket
+
+        # 进一步检查是否是 PySocks，因为它提供了 SOCKS5 常量
+        if hasattr(socks, 'SOCKS5'):
+            SOCKS_SUPPORTED = True
+        else:
+            SOCKS_SUPPORTED = False
+    else:
+        SOCKS_SUPPORTED = False
 except ImportError:
     SOCKS_SUPPORTED = False
 
