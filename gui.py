@@ -48,6 +48,7 @@ class ApplicationWindow(QMainWindow):
         self.card_image = None
         self.card_data = None
         self.input_filepath = None
+        self.current_localizer = None
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -117,11 +118,21 @@ class ApplicationWindow(QMainWindow):
         bottom_layout = QVBoxLayout(bottom_panel)
         self.progress_bar = QProgressBar()
         self.progress_bar.setTextVisible(False)
+
+        button_layout = QHBoxLayout()
         self.run_button = QPushButton("开始本地化")
         self.run_button.setEnabled(False)
         self.run_button.clicked.connect(self.run_localization)
+
+        self.stop_button = QPushButton("终止本地化")
+        self.stop_button.setEnabled(False)
+        self.stop_button.clicked.connect(self.stop_localization)
+
+        button_layout.addWidget(self.run_button)
+        button_layout.addWidget(self.stop_button)
+
         bottom_layout.addWidget(self.progress_bar)
-        bottom_layout.addWidget(self.run_button)
+        bottom_layout.addLayout(button_layout)
 
         main_layout.addWidget(top_panel)
         main_layout.addWidget(splitter, 1)
@@ -180,8 +191,64 @@ class ApplicationWindow(QMainWindow):
         if card_data and card_image:
             self.card_data = card_data
             self.card_image = card_image
-            self.log("角色卡数据加载成功。")
+            self.log("角色卡数据加载成功。", "success")
             self.run_button.setEnabled(True)
+
+            # 统计待本地化的链接信息
+            try:
+                # 创建一个临时的Localizer实例来分析URL，不需要实际的输出目录和代理
+                temp_localizer = Localizer(
+                    self.card_data, Path("./temp_output"), None, []
+                )
+                # 模拟初始的文本内容队列，这里只处理card_data
+                temp_localizer.text_content_queue.append(
+                    {"content": str(self.card_data), "context": "json"}
+                )
+
+                all_urls_to_localize = set()
+                force_proxy_urls = set()
+
+                # 递归查找所有URL
+                while temp_localizer.text_content_queue:
+                    item = temp_localizer.text_content_queue.pop(0)
+                    text_content, context = item["content"], item["context"]
+                    tasks = temp_localizer.find_and_queue_urls(text_content, context)
+                    for task in tasks:
+                        url = task["url"]
+                        all_urls_to_localize.add(url)
+                        if task["force_proxy"]:
+                            force_proxy_urls.add(url)
+
+                        # 如果是可递归处理的文本文件，加入队列
+                        if task["local_path"].suffix.lower() in [
+                            ".css",
+                            ".js",
+                            ".html",
+                            ".htm",
+                        ]:
+                            # 这里我们没有实际下载文件，所以无法获取内容
+                            # 只能假设这些URL最终会被下载并包含更多URL
+                            # 为了避免无限循环，这里不将它们的内容加入队列
+                            # 实际的localize_with_progress会处理递归下载和解析
+                            pass
+
+                self.log("--- 角色卡链接分析报告 ---", "info")
+                self.log(
+                    f"总计发现 {len(all_urls_to_localize)} 个等待本地化的链接。", "info"
+                )
+                self.log(f"其中 {len(force_proxy_urls)} 个链接被强制代理。", "info")
+
+                if all_urls_to_localize:
+                    self.log("详细链接列表:", "info")
+                    for url in sorted(list(all_urls_to_localize)):
+                        proxy_status = " (强制代理)" if url in force_proxy_urls else ""
+                        self.log(f"  {url}{proxy_status}", "info")
+                else:
+                    self.log("未发现任何需要本地化的链接。", "info")
+                self.log("--- 报告结束 ---", "info")
+
+            except Exception as e:
+                self.log(f"分析链接时发生错误: {e}", "error")
         else:
             self.card_data = None
             self.card_image = None
@@ -245,6 +312,7 @@ class ApplicationWindow(QMainWindow):
         output_dir.mkdir(parents=True, exist_ok=True)
 
         self.set_ui_enabled(False)
+        self.stop_button.setEnabled(True)  # 启用终止按钮
         self.progress_bar.setValue(0)
 
         proxy = self.proxy_input.text().strip() or None
@@ -267,8 +335,12 @@ class ApplicationWindow(QMainWindow):
 
         try:
             signals.progress.emit("开始本地化处理...", "info")
-            localizer = Localizer(card_data, output_dir, proxy, force_proxy_list)
-            updated_card_data = localizer.localize_with_progress(signals.progress)
+            self.current_localizer = Localizer(
+                card_data, output_dir, proxy, force_proxy_list
+            )
+            updated_card_data = self.current_localizer.localize_with_progress(
+                signals.progress
+            )
             output_card_path = output_dir / self.input_filepath.name
             success = write_card_data(
                 self.card_image, updated_card_data, output_card_path
@@ -307,6 +379,8 @@ class ApplicationWindow(QMainWindow):
             self.log(f"本地化失败: {message}", "error")
             QMessageBox.critical(self, "失败", f"本地化处理失败:\n{message}")
         self.set_ui_enabled(True)
+        self.stop_button.setEnabled(False)  # 确保停止按钮在本地化结束后被禁用
+        self.current_localizer = None  # 清除localizer实例
 
     def set_ui_enabled(self, enabled):
         for widget in [
@@ -319,9 +393,19 @@ class ApplicationWindow(QMainWindow):
             self.filepath_input,
         ]:
             widget.setEnabled(enabled)
+        # self.stop_button.setEnabled(False) # 移除此行，停止按钮状态由其他方法控制
 
     def log(self, message, level="info"):
-        self.update_log(message, level)
+        from datetime import datetime
+
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        self.update_log(f"[{timestamp}] {message}", level)
+
+    def stop_localization(self):
+        if hasattr(self, "current_localizer") and self.current_localizer:
+            self.current_localizer.stop()
+            self.log("本地化进程已请求终止。", "warning")
+            self.stop_button.setEnabled(False)  # 立即禁用停止按钮
 
 
 def main():

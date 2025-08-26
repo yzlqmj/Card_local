@@ -7,6 +7,7 @@ localizer.py - 资源查找、下载和替换的核心逻辑 (v3.0 - 遵照原�
 
 import re
 import requests
+import threading
 import hashlib
 from pathlib import Path
 from urllib.parse import urlparse, quote
@@ -20,10 +21,9 @@ try:
     # 检查 socks 模块是否可用
     if importlib.util.find_spec("socks") and importlib.util.find_spec("socket"):
         import socks
-        import socket
 
         # 进一步检查是否是 PySocks，因为它提供了 SOCKS5 常量
-        if hasattr(socks, 'SOCKS5'):
+        if hasattr(socks, "SOCKS5"):
             SOCKS_SUPPORTED = True
         else:
             SOCKS_SUPPORTED = False
@@ -182,6 +182,7 @@ class Localizer:
         self.successful_url_map = {}  # { "http://...": "/niko/char_name/file.css" }
         self.text_content_queue = []  # 待处理的文本内容
         self.processed_urls = set()  # 已处理过的URL，防止重复下载
+        self._stop_event = threading.Event()  # 用于停止本地化进程的事件
 
     def get_resource_paths(self, url, context):
         """
@@ -329,7 +330,7 @@ class Localizer:
         )
 
         # 2. 循环处理队列，直到没有新的文本内容需要处理
-        while self.text_content_queue:
+        while self.text_content_queue and not self._stop_event.is_set():
             item = self.text_content_queue.pop(0)
             text_content, context = item["content"], item["context"]
 
@@ -344,6 +345,11 @@ class Localizer:
             with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
                 futures = {executor.submit(download_resource, task) for task in tasks}
                 for future in as_completed(futures):
+                    if self._stop_event.is_set():
+                        executor.shutdown(
+                            wait=False, cancel_futures=True
+                        )  # 尝试取消未完成的任务
+                        break  # 退出循环
                     result = future.result()
                     status, url = result["status"], result["url"]
 
@@ -385,8 +391,12 @@ class Localizer:
         final_data = self._replace_urls_recursive(
             self.card_data, self.successful_url_map
         )
-        progress_signal.emit("所有阶段处理完毕。", "success")
-        return final_data
+        if self._stop_event.is_set():
+            progress_signal.emit("本地化进程已终止。", "warning")
+            return None  # 返回None表示操作被中断
+        else:
+            progress_signal.emit("所有阶段处理完毕。", "success")
+            return final_data
 
     def _replace_urls_recursive(self, data, url_map):
         if isinstance(data, dict):
@@ -399,4 +409,8 @@ class Localizer:
             for url, local_path in url_map.items():
                 data = data.replace(url, local_path)
             return data
+
         return data
+
+    def stop(self):
+        self._stop_event.set()
