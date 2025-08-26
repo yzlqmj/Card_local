@@ -79,7 +79,7 @@ class ApplicationWindow(QMainWindow):
         top_layout.addLayout(file_layout)
 
         proxy_layout = QHBoxLayout()
-        self.proxy_label = QLabel("代理地址:")
+        self.proxy_label = QLabel("代理地址:   ")
         self.proxy_input = QLineEdit()
         self.proxy_input.setPlaceholderText(
             "例如: http://127.0.0.1:1233 或 socks5://127.0.0.1:1080"
