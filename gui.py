@@ -29,7 +29,7 @@ class ApplicationWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("角色卡资源本地化工具 v2.3")
-        self.setGeometry(100, 100, 900, 700)
+        self.setGeometry(100, 100, 700, 660)
 
         self.card_image = None
         self.card_data = None
