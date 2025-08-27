@@ -7,6 +7,9 @@ gui.py - 使用 PySide6 构建的图形用户界面
 
 import sys
 import threading
+import os
+import platform
+import subprocess
 from pathlib import Path
 from PIL import Image
 
@@ -51,6 +54,7 @@ class ApplicationWindow(QMainWindow):
         self.input_filepath = None
         self.current_localizer = None
         self.dark_stylesheet = ""
+        self.final_card_path = None
 
         self.setup_theme_menu()
 
@@ -132,8 +136,13 @@ class ApplicationWindow(QMainWindow):
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop_localization)
 
+        self.open_folder_button = QPushButton("打开文件夹")
+        self.open_folder_button.setEnabled(False)
+        self.open_folder_button.clicked.connect(self.open_output_folder)
+
         button_layout.addWidget(self.run_button)
         button_layout.addWidget(self.stop_button)
+        button_layout.addWidget(self.open_folder_button)
 
         bottom_layout.addWidget(self.progress_bar)
         bottom_layout.addLayout(button_layout)
@@ -341,9 +350,14 @@ class ApplicationWindow(QMainWindow):
         safe_char_name = "".join(
             c for c in char_name if c.isalnum() or c in " _-"
         ).rstrip()
-        # 修正：确保输出目录在 public/niko 子目录下
-        output_dir = Path(base_path) / "niko" / safe_char_name
-        output_dir.mkdir(parents=True, exist_ok=True)
+        # 资源保存在SillyTavern的public目录中，以便Web服务器访问
+        resource_output_dir = Path(base_path) / "niko" / safe_char_name
+        resource_output_dir.mkdir(parents=True, exist_ok=True)
+
+        # 最终的角色卡保存在原始卡片旁边的“本地化”子目录中
+        card_output_dir = self.input_filepath.parent / "本地化"
+        card_output_dir.mkdir(parents=True, exist_ok=True)
+        self.final_card_path = card_output_dir / self.input_filepath.name
 
         self.set_ui_enabled(False)
         self.stop_button.setEnabled(True)  # 启用终止按钮
@@ -358,11 +372,19 @@ class ApplicationWindow(QMainWindow):
 
         self.worker = threading.Thread(
             target=self.localization_thread,
-            args=(self.card_data.copy(), output_dir, proxy, force_proxy_list),
+            args=(
+                self.card_data.copy(),
+                resource_output_dir,
+                self.final_card_path,
+                proxy,
+                force_proxy_list,
+            ),
         )
         self.worker.start()
 
-    def localization_thread(self, card_data, output_dir, proxy, force_proxy_list):
+    def localization_thread(
+        self, card_data, resource_output_dir, output_card_path, proxy, force_proxy_list
+    ):
         signals = WorkerSignals()
         signals.progress.connect(self.update_log)
         signals.finished.connect(self.on_localization_finished)
@@ -370,12 +392,17 @@ class ApplicationWindow(QMainWindow):
         try:
             signals.progress.emit("开始本地化处理...", "info")
             self.current_localizer = Localizer(
-                card_data, output_dir, proxy, force_proxy_list
+                card_data, resource_output_dir, proxy, force_proxy_list
             )
             updated_card_data = self.current_localizer.localize_with_progress(
                 signals.progress
             )
-            output_card_path = output_dir / self.input_filepath.name
+
+            # 如果 localize_with_progress 返回 None，说明进程被终止
+            if updated_card_data is None:
+                signals.finished.emit(False, "本地化进程被用户终止。")
+                return
+
             success = write_card_data(
                 self.card_image, updated_card_data, output_card_path
             )
@@ -414,13 +441,17 @@ class ApplicationWindow(QMainWindow):
     def on_localization_finished(self, success, message):
         self.progress_bar.setValue(100)
         if success:
+            self.final_card_path = Path(message)  # 更新为成功的路径
             self.log(f"本地化成功！新卡保存至: {message}", "success")
             QMessageBox.information(
                 self, "成功", f"本地化处理完成！\n新的角色卡已保存至:\n{message}"
             )
         else:
             self.log(f"本地化失败: {message}", "error")
-            QMessageBox.critical(self, "失败", f"本地化处理失败:\n{message}")
+            # 如果不是用户主动终止，才弹出错误窗口
+            if "被用户终止" not in message:
+                QMessageBox.critical(self, "失败", f"本地化处理失败:\n{message}")
+
         self.set_ui_enabled(True)
         self.stop_button.setEnabled(False)  # 确保停止按钮在本地化结束后被禁用
         self.current_localizer = None  # 清除localizer实例
@@ -436,7 +467,14 @@ class ApplicationWindow(QMainWindow):
             self.filepath_input,
         ]:
             widget.setEnabled(enabled)
-        # self.stop_button.setEnabled(False) # 移除此行，停止按钮状态由其他方法控制
+
+        # 单独处理“打开文件夹”按钮的逻辑
+        if enabled:
+            # 如果UI启用，则此按钮的可用性取决于是否存在有效路径
+            self.open_folder_button.setEnabled(self.final_card_path is not None)
+        else:
+            # 如果UI禁用，则此按钮也禁用
+            self.open_folder_button.setEnabled(False)
 
     def log(self, message, level="info"):
         from datetime import datetime
@@ -450,6 +488,25 @@ class ApplicationWindow(QMainWindow):
             self.current_localizer.stop()
             self.log("本地化进程已请求终止。", "warning")
             self.stop_button.setEnabled(False)  # 立即禁用停止按钮
+
+    def open_output_folder(self):
+        if self.final_card_path and self.final_card_path.parent.exists():
+            try:
+                if platform.system() == "Windows":
+                    os.startfile(self.final_card_path.parent)
+                elif platform.system() == "Darwin":  # macOS
+                    subprocess.run(["open", self.final_card_path.parent])
+                else:  # Linux
+                    subprocess.run(["xdg-open", self.final_card_path.parent])
+            except Exception as e:
+                self.log(f"无法打开文件夹: {e}", "error")
+                QMessageBox.warning(
+                    self, "错误", f"无法打开文件夹:\n{self.final_card_path.parent}"
+                )
+        else:
+            QMessageBox.information(
+                self, "提示", "找不到输出目录，请先成功进行一次本地化。"
+            )
 
 
 def main():

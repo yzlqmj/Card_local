@@ -388,12 +388,18 @@ class Localizer:
 
         # 3. 所有资源下载完毕后，进行最终的全局替换
         progress_signal.emit("所有资源下载完毕，正在替换路径...", "info")
+        if self._stop_event.is_set():
+            progress_signal.emit("本地化进程已终止，跳过路径替换。", "warning")
+            return None
+
+        progress_signal.emit("所有资源下载完毕，正在替换路径...", "info")
         final_data = self._replace_urls_recursive(
             self.card_data, self.successful_url_map
         )
+
         if self._stop_event.is_set():
-            progress_signal.emit("本地化进程已终止。", "warning")
-            return None  # 返回None表示操作被中断
+            progress_signal.emit("路径替换过程中止。", "warning")
+            return None
         else:
             progress_signal.emit("所有阶段处理完毕。", "success")
             return final_data
