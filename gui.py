@@ -53,6 +53,10 @@ class ApplicationWindow(QMainWindow):
         self.dark_stylesheet = ""
         self.final_card_path = None
 
+        # 提前初始化日志输出区域，以防主题设置时出错需要记录日志
+        self.log_output = QTextEdit()
+        self.log_output.setReadOnly(True)
+
         self.setup_theme_menu()
 
         central_widget = QWidget()
@@ -101,8 +105,6 @@ class ApplicationWindow(QMainWindow):
         log_panel = QWidget()
         log_layout = QVBoxLayout(log_panel)
         log_label = QLabel("日志:")
-        self.log_output = QTextEdit()
-        self.log_output.setReadOnly(True)
         log_layout.addWidget(log_label)
         log_layout.addWidget(self.log_output)
 
