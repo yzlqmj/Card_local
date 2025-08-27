@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image
 
 from PySide6.QtCore import Qt, Signal, QObject
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QAction
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QSplitter,
 )
+import pywinstyles
 
 from card_utils import read_card_data, write_card_data
 from localizer import Localizer
@@ -49,6 +50,9 @@ class ApplicationWindow(QMainWindow):
         self.card_data = None
         self.input_filepath = None
         self.current_localizer = None
+        self.dark_stylesheet = ""
+
+        self.setup_theme_menu()
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -140,6 +144,34 @@ class ApplicationWindow(QMainWindow):
 
         self.load_settings()
 
+    def setup_theme_menu(self):
+        try:
+            with open("dark.qss", "r", encoding="utf-8") as f:
+                self.dark_stylesheet = f.read()
+        except FileNotFoundError:
+            self.log("dark.qss not found. Dark theme will be unavailable.", "error")
+            self.dark_stylesheet = ""
+
+        menu_bar = self.menuBar()
+        theme_menu = menu_bar.addMenu("主题")
+
+        light_action = QAction("亮色", self)
+        light_action.triggered.connect(lambda: self.switch_theme("light"))
+        theme_menu.addAction(light_action)
+
+        dark_action = QAction("暗色", self)
+        dark_action.triggered.connect(lambda: self.switch_theme("dark"))
+        theme_menu.addAction(dark_action)
+
+    def switch_theme(self, theme):
+        if theme == "dark":
+            self.setStyleSheet(self.dark_stylesheet)
+            pywinstyles.apply_style(self, "dark")
+        else:  # light
+            self.setStyleSheet("")
+            pywinstyles.apply_style(self, "light")
+        self.save_settings()
+
     def load_settings(self):
         settings = config_load()
         self.base_path_input.setText(settings.get("base_path", ""))
@@ -155,10 +187,12 @@ class ApplicationWindow(QMainWindow):
             for line in self.force_proxy_input.toPlainText().splitlines()
             if line.strip()
         ]
+        current_theme = "dark" if self.styleSheet() else "light"
         settings = {
             "base_path": self.base_path_input.text(),
             "proxy": self.proxy_input.text(),
             "force_proxy_list": force_proxy_list,
+            "theme": current_theme,
         }
         config_save(settings)
         self.log("设置已保存到 config.json。")
@@ -355,14 +389,23 @@ class ApplicationWindow(QMainWindow):
 
     def update_log(self, message, level):
         color_map = {
-            "info": "black",
-            "success": "green",
-            "skipped": "gray",
-            "error": "red",
-            "failure": "red",
+            "info": "#cccccc",  # 浅灰色，适合深色背景
+            "success": "#28a745",  # 鲜绿色
+            "skipped": "#6c757d",  # 灰色
+            "error": "#dc3545",  # 红色
+            "failure": "#dc3545",  # 红色
+            "warning": "#ffc107",  # 黄色
         }
-        color = color_map.get(level, "black")
-        self.log_output.append(f'<font color="{color}">{message}</font>')
+        color = color_map.get(level, "#cccccc")
+
+        # 优化日志格式，增加级别显示
+        level_text = level.upper()
+        formatted_message = (
+            f'<span style="color: {color};">'
+            f"<b>[{level_text}]</b> {message}"
+            f"</span>"
+        )
+        self.log_output.append(formatted_message)
 
         current_val = self.progress_bar.value()
         if current_val < 95:
@@ -399,6 +442,7 @@ class ApplicationWindow(QMainWindow):
         from datetime import datetime
 
         timestamp = datetime.now().strftime("%H:%M:%S")
+        # 将时间戳移动到消息内容中，而不是在格式化之前
         self.update_log(f"[{timestamp}] {message}", level)
 
     def stop_localization(self):

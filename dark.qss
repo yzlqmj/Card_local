@@ -255,3 +255,11 @@ QGroupBox#transparentGroup {
     margin-top: 6px;
     padding: 0px;
 }
+
+/* --- QTextEdit Override for Log --- */
+/* This override is no longer needed as colors are handled in Python */
+/*
+QTextEdit {
+    color: #e0e0e0;
+}
+*/
