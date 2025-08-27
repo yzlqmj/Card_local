@@ -7,14 +7,11 @@ gui.py - 使用 PySide6 构建的图形用户界面
 
 import sys
 import threading
-import os
-import platform
-import subprocess
 from pathlib import Path
 from PIL import Image
 
-from PySide6.QtCore import Qt, Signal, QObject
-from PySide6.QtGui import QIcon, QAction
+from PySide6.QtCore import Qt, Signal, QObject, QUrl
+from PySide6.QtGui import QIcon, QAction, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -173,12 +170,9 @@ class ApplicationWindow(QMainWindow):
         theme_menu.addAction(dark_action)
 
     def switch_theme(self, theme):
-        if theme == "dark":
-            self.setStyleSheet(self.dark_stylesheet)
-            pywinstyles.apply_style(self, "dark")
-        else:  # light
-            self.setStyleSheet("")
-            pywinstyles.apply_style(self, "light")
+        is_dark = theme == "dark"
+        self.setStyleSheet(self.dark_stylesheet if is_dark else "")
+        pywinstyles.apply_style(self, theme)
         self.save_settings()
 
     def load_settings(self):
@@ -296,8 +290,8 @@ class ApplicationWindow(QMainWindow):
             self.card_data = None
             self.card_image = None
             self.run_button.setEnabled(False)
-            QMessageBox.critical(
-                self,
+            self.show_themed_message_box(
+                "critical",
                 "错误",
                 "无法从此PNG文件中读取角色卡数据。\n请检查日志区域获取详细的调试信息。",
             )
@@ -336,13 +330,13 @@ class ApplicationWindow(QMainWindow):
 
     def run_localization(self):
         if not self.card_data or not self.input_filepath:
-            QMessageBox.critical(self, "错误", "没有加载任何角色卡。")
+            self.show_themed_message_box("critical", "错误", "没有加载任何角色卡。")
             return
 
         base_path = self.base_path_input.text().strip()
         if not base_path or not Path(base_path).is_dir():
-            QMessageBox.warning(
-                self, "警告", "请先设置有效SillyTavern资源根目录 (public/)。"
+            self.show_themed_message_box(
+                "warning", "警告", "请先设置有效SillyTavern资源根目录 (public/)"
             )
             return
 
@@ -440,21 +434,26 @@ class ApplicationWindow(QMainWindow):
 
     def on_localization_finished(self, success, message):
         self.progress_bar.setValue(100)
-        if success:
-            self.final_card_path = Path(message)  # 更新为成功的路径
-            self.log(f"本地化成功！新卡保存至: {message}", "success")
-            QMessageBox.information(
-                self, "成功", f"本地化处理完成！\n新的角色卡已保存至:\n{message}"
-            )
-        else:
-            self.log(f"本地化失败: {message}", "error")
-            # 如果不是用户主动终止，才弹出错误窗口
-            if "被用户终止" not in message:
-                QMessageBox.critical(self, "失败", f"本地化处理失败:\n{message}")
-
-        self.set_ui_enabled(True)
-        self.stop_button.setEnabled(False)  # 确保停止按钮在本地化结束后被禁用
-        self.current_localizer = None  # 清除localizer实例
+        try:
+            if success:
+                self.final_card_path = Path(message)
+                self.log(f"本地化成功！新卡保存至: {message}", "success")
+                self.show_themed_message_box(
+                    "information",
+                    "成功",
+                    f"本地化处理完成！\n新的角色卡已保存至:\n{message}",
+                )
+            else:
+                self.log(f"本地化失败: {message}", "error")
+                if "被用户终止" not in message:
+                    self.show_themed_message_box(
+                        "critical", "失败", f"本地化处理失败:\n{message}"
+                    )
+        finally:
+            # 确保UI状态在任何情况下都会被重置
+            self.set_ui_enabled(True)
+            self.stop_button.setEnabled(False)
+            self.current_localizer = None
 
     def set_ui_enabled(self, enabled):
         for widget in [
@@ -480,7 +479,6 @@ class ApplicationWindow(QMainWindow):
         from datetime import datetime
 
         timestamp = datetime.now().strftime("%H:%M:%S")
-        # 将时间戳移动到消息内容中，而不是在格式化之前
         self.update_log(f"[{timestamp}] {message}", level)
 
     def stop_localization(self):
@@ -491,25 +489,44 @@ class ApplicationWindow(QMainWindow):
 
     def open_output_folder(self):
         if self.final_card_path and self.final_card_path.parent.exists():
-            try:
-                if platform.system() == "Windows":
-                    os.startfile(self.final_card_path.parent)
-                elif platform.system() == "Darwin":  # macOS
-                    subprocess.run(["open", self.final_card_path.parent])
-                else:  # Linux
-                    subprocess.run(["xdg-open", self.final_card_path.parent])
-            except Exception as e:
-                self.log(f"无法打开文件夹: {e}", "error")
-                QMessageBox.warning(
-                    self, "错误", f"无法打开文件夹:\n{self.final_card_path.parent}"
+            folder_path = self.final_card_path.parent
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder_path))):
+                self.log(f"无法自动打开文件夹: {folder_path}", "error")
+                self.show_themed_message_box(
+                    "warning", "错误", f"无法自动打开文件夹，请手动访问:\n{folder_path}"
                 )
         else:
-            QMessageBox.information(
-                self, "提示", "找不到输出目录，请先成功进行一次本地化。"
+            self.show_themed_message_box(
+                "information", "提示", "找不到输出目录，请先成功进行一次本地化。"
             )
+
+    def show_themed_message_box(self, icon_type, title, text):
+        msg_box = QMessageBox(self)
+        msg_box.setWindowTitle(title)
+        msg_box.setText(text)
+
+        icon_map = {
+            "information": QMessageBox.Information,
+            "warning": QMessageBox.Warning,
+            "critical": QMessageBox.Critical,
+            "question": QMessageBox.Question,
+        }
+        msg_box.setIcon(icon_map.get(icon_type, QMessageBox.NoIcon))
+
+        # Apply dark theme to the message box if the main window is dark
+        if self.styleSheet():
+            pywinstyles.apply_style(msg_box, "dark")
+
+        msg_box.exec()
 
 
 def main():
+    # Enable High DPI support
+    if hasattr(Qt, "AA_EnableHighDpiScaling"):
+        QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    if hasattr(Qt, "AA_UseHighDpiPixmaps"):
+        QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon("ico.ico"))
     window = ApplicationWindow()

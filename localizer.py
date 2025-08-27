@@ -85,16 +85,8 @@ def create_session(proxies=None):
 def download_resource(task_info):
     url, local_path, proxies, force_proxy = task_info.values()
 
-    # 对URL进行更精细的编码，保留CDN需要的特殊字符
-    try:
-        p = urlparse(url)
-        # 保留'/'用于路径，'@'用于jsdelivr等CDN, ':'用于协议和端口, '&='用于查询参数
-        safe_chars = "/@:?=&"
-        encoded_path = quote(p.path, safe=safe_chars)
-        encoded_query = quote(p.query, safe=safe_chars)
-        encoded_url = p._replace(path=encoded_path, query=encoded_query).geturl()
-    except ValueError:
-        encoded_url = url  # 如果URL格式错误，则使用原始URL尝试
+    # 简单地对URL中的空格等进行编码，大多数现代库能处理好其他字符
+    encoded_url = quote(url, safe="/:@?=&")
 
     local_path.parent.mkdir(parents=True, exist_ok=True)
     if local_path.exists():
@@ -392,7 +384,6 @@ class Localizer:
             progress_signal.emit("本地化进程已终止，跳过路径替换。", "warning")
             return None
 
-        progress_signal.emit("所有资源下载完毕，正在替换路径...", "info")
         final_data = self._replace_urls_recursive(
             self.card_data, self.successful_url_map
         )
