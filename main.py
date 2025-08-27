@@ -9,6 +9,7 @@ import sys
 from PySide6.QtWidgets import QApplication
 from gui import ApplicationWindow
 from config import load_settings
+from utils import resource_path # 导入辅助函数
 import pywinstyles
 
 

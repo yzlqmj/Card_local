@@ -28,6 +28,7 @@ DATA_FILES = [
 # PyInstaller 可能无法自动找到的隐藏导入
 HIDDEN_IMPORTS = [
     "pywinstyles",
+    "utils", # 确保我们的辅助模块被包含
 ]
 
 

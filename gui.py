@@ -32,6 +32,7 @@ import pywinstyles
 from card_utils import read_card_data, write_card_data
 from localizer import Localizer
 from config import load_settings as config_load, save_settings as config_save
+from utils import resource_path
 
 
 class WorkerSignals(QObject):
@@ -44,8 +45,9 @@ class ApplicationWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("角色卡资源本地化工具 v2.3")
         self.setGeometry(100, 100, 700, 660)
-        self.setWindowIcon(QIcon("ico.ico"))
+        self.setWindowIcon(QIcon(resource_path("ico.ico")))
 
+        # --- 属性初始化 ---
         self.card_image = None
         self.card_data = None
         self.input_filepath = None
@@ -53,25 +55,19 @@ class ApplicationWindow(QMainWindow):
         self.dark_stylesheet = ""
         self.final_card_path = None
 
-        # 提前初始化日志输出区域，以防主题设置时出错需要记录日志
-        self.log_output = QTextEdit()
-        self.log_output.setReadOnly(True)
-
-        self.setup_theme_menu()
-
+        # --- UI 组件初始化 ---
+        # 将所有UI组件的创建都提前，以防止在初始化过程中因错误日志而引发AttributeError
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
         main_layout = QVBoxLayout(central_widget)
 
-        # ---顶部区域---
+        # 顶部区域
         top_panel = QWidget()
         top_layout = QVBoxLayout(top_panel)
-
         path_layout = QHBoxLayout()
         self.base_path_label = QLabel("酒馆Public:")
         self.base_path_input = QLineEdit()
         self.base_path_button = QPushButton("浏览")
-        self.base_path_button.clicked.connect(self.select_base_path)
         path_layout.addWidget(self.base_path_label)
         path_layout.addWidget(self.base_path_input)
         path_layout.addWidget(self.base_path_button)
@@ -82,7 +78,6 @@ class ApplicationWindow(QMainWindow):
         self.filepath_input = QLineEdit()
         self.filepath_input.setReadOnly(True)
         self.load_button = QPushButton("浏览")
-        self.load_button.clicked.connect(self.load_card)
         file_layout.addWidget(self.card_path_label)
         file_layout.addWidget(self.filepath_input)
         file_layout.addWidget(self.load_button)
@@ -91,24 +86,21 @@ class ApplicationWindow(QMainWindow):
         proxy_layout = QHBoxLayout()
         self.proxy_label = QLabel("代理地址:   ")
         self.proxy_input = QLineEdit()
-        self.proxy_input.setPlaceholderText(
-            "例如: http://127.0.0.1:1233 或 socks5://127.0.0.1:1080"
-        )
+        self.proxy_input.setPlaceholderText("例如: http://127.0.0.1:1233 或 socks5://127.0.0.1:1080")
         proxy_layout.addWidget(self.proxy_label)
         proxy_layout.addWidget(self.proxy_input)
         top_layout.addLayout(proxy_layout)
 
-        # --- 中间可分割区域 ---
+        # 中间可分割区域
         splitter = QSplitter(Qt.Horizontal)
-
-        # --- 日志区域 ---
         log_panel = QWidget()
         log_layout = QVBoxLayout(log_panel)
         log_label = QLabel("日志:")
+        self.log_output = QTextEdit()
+        self.log_output.setReadOnly(True)
         log_layout.addWidget(log_label)
         log_layout.addWidget(self.log_output)
 
-        # --- 强制代理列表区域 ---
         proxy_list_panel = QWidget()
         proxy_list_layout = QVBoxLayout(proxy_list_panel)
         proxy_list_label = QLabel("强制代理域名列表 (每行一个):")
@@ -118,31 +110,23 @@ class ApplicationWindow(QMainWindow):
 
         splitter.addWidget(log_panel)
         splitter.addWidget(proxy_list_panel)
-        splitter.setSizes([600, 300])  # 初始大小比例
+        splitter.setSizes([600, 300])
 
-        # --- 底部区域 ---
+        # 底部区域
         bottom_panel = QWidget()
         bottom_layout = QVBoxLayout(bottom_panel)
         self.progress_bar = QProgressBar()
         self.progress_bar.setTextVisible(False)
-
         button_layout = QHBoxLayout()
         self.run_button = QPushButton("开始本地化")
         self.run_button.setEnabled(False)
-        self.run_button.clicked.connect(self.run_localization)
-
         self.stop_button = QPushButton("终止本地化")
         self.stop_button.setEnabled(False)
-        self.stop_button.clicked.connect(self.stop_localization)
-
         self.open_folder_button = QPushButton("打开文件夹")
         self.open_folder_button.setEnabled(False)
-        self.open_folder_button.clicked.connect(self.open_output_folder)
-
         button_layout.addWidget(self.run_button)
         button_layout.addWidget(self.stop_button)
         button_layout.addWidget(self.open_folder_button)
-
         bottom_layout.addWidget(self.progress_bar)
         bottom_layout.addLayout(button_layout)
 
@@ -150,14 +134,23 @@ class ApplicationWindow(QMainWindow):
         main_layout.addWidget(splitter, 1)
         main_layout.addWidget(bottom_panel)
 
+        # --- 连接信号和槽 ---
+        self.base_path_button.clicked.connect(self.select_base_path)
+        self.load_button.clicked.connect(self.load_card)
+        self.run_button.clicked.connect(self.run_localization)
+        self.stop_button.clicked.connect(self.stop_localization)
+        self.open_folder_button.clicked.connect(self.open_output_folder)
+
+        # --- 初始化完成后的操作 ---
+        self.setup_theme_menu()
         self.load_settings()
 
     def setup_theme_menu(self):
         try:
-            with open("dark.qss", "r", encoding="utf-8") as f:
+            with open(resource_path("dark.qss"), "r", encoding="utf-8") as f:
                 self.dark_stylesheet = f.read()
         except FileNotFoundError:
-            self.log("dark.qss not found. Dark theme will be unavailable.", "error")
+            self.log(f"主题文件 dark.qss 未找到。暗色主题将不可用。", "error")
             self.dark_stylesheet = ""
 
         menu_bar = self.menuBar()
@@ -530,7 +523,8 @@ def main():
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 
     app = QApplication(sys.argv)
-    app.setWindowIcon(QIcon("ico.ico"))
+    # 图标已在 ApplicationWindow 中使用 resource_path 设置，此处无需重复设置
+    # app.setWindowIcon(QIcon(resource_path("ico.ico")))
     window = ApplicationWindow()
     window.show()
     sys.exit(app.exec())
