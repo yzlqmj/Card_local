@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python/
+env/
+.venv/
+venv/
+*/venv/
+*/.venv/
+
+# IDEs
+.vscode/
+.idea/
+
+# PyInstaller
+dist
+build
+*.spec
+
+# Dependencies
+uv.lock
+requirements.txt
+
+# Logs and temporary files
+*.log
+*.tmp
